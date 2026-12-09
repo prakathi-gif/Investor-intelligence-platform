@@ -1,0 +1,96 @@
+PROJECT EXPERIENCE, CHALLENGES FACED & TECHNICAL DECISIONS
+AI-Powered Investor Intelligence Platform (RAG Project)
+================================================================================
+
+1. ORIGINAL PLAN VS. INITIAL BLOCKER
+--------------------------------------------------------------------------------
+- Originally planned stack:
+  * Azure OpenAI (GPT chat + embeddings)
+  * Azure AI Search (cloud vector database)
+  * Azure PostgreSQL (structured KPI database)
+- Difficulty faced:
+  * Creating an Azure account required credit card verification, which was not available.
+- Decision / Switch:
+  * Redesigned the configuration layer so the app works 100% with free-tier and local OpenAI-compatible alternatives via .env, keeping Azure completely optional.
+
+
+2. DATABASE & VECTOR STORE SWITCH
+--------------------------------------------------------------------------------
+- What was replaced:
+  * Azure PostgreSQL and Azure AI Search.
+- Replacement used:
+  * SQLite (data/investor_intelligence.db) via SQLAlchemy (database/postgres_sql.py) instead of Azure PostgreSQL.
+  * First prototyped a JSON vector store (data/local_vectorstore.json), then upgraded to an indexed SQLiteVectorStore (data/vector_index.db) storing compact float32 BLOBs with SQL metadata indexes and vectorized NumPy matrix cosine + stopword-filtered keyword hybrid search.
+- Key learning:
+  * JSON vector files are simple for demos, whereas an indexed SQLite float32 BLOB store avoids parsing large text JSON on every query and scales cleanly while keeping zero external database dependencies.
+
+
+3. EMBEDDINGS EVOLUTION: LOCAL HASHING -> GEMINI EVALUATION -> OLLAMA (nomic-embed-text)
+--------------------------------------------------------------------------------
+- Initial fallback (LocalHashEmbeddings):
+  * Difficulty: Used 512-dimensional feature hashing with NumPy. It is offline and fast, but only matches exact tokens/bigrams and cannot understand paragraph meaning or financial synonyms (e.g., "net sales" vs. "revenue").
+- Evaluated cloud embeddings (gemini-embedding-001 via Google AI Studio):
+  * Difficulty: Strong semantic quality with a free tier (no credit card), but LangChain SemanticChunker embeds every sentence across 110-190 KB annual reports during ingestion, which easily risks hitting free-tier API rate limits (~100 RPM / 30,000 TPM).
+- Final choice - Ollama (nomic-embed-text):
+  * Why we switched: Runs 100% locally via Ollama's OpenAI-compatible endpoint (http://localhost:11434/v1) with 768-dim neural embeddings, an 8,192-token context window, and zero API rate limits or credit card requirements.
+  * Technical issue solved: langchain_openai.OpenAIEmbeddings defaults to check_embedding_ctx_length=True, which sends integer token IDs instead of raw text strings and breaks non-OpenAI embedding endpoints. Setting check_embedding_ctx_length=False, chunk_size=64, skip_empty=True, and normalizing vectors during cosine search in LocalVectorStore fixed this cleanly.
+
+
+4. CHAT & EXTRACTION LLM EVOLUTION: GEMINI KEY -> GROQ (llama-3.3-70b-versatile -> openai/gpt-oss-120b)
+--------------------------------------------------------------------------------
+- What was tried:
+  * Tested Google Gemini API (GEMINI_API_KEY), then configured Groq (LLM_PROVIDER=groq via https://api.groq.com/openai/v1) as the primary LLM for fast inference without a credit card.
+- Difficulty faced (404 model_not_found):
+  * Initially configured llama-3.3-70b-versatile, which failed with HTTP 404 because Groq had retired/deprecated that model.
+- Fix / Switch:
+  * Queried Groq's live /v1/models endpoint for active models on the account and switched to openai/gpt-oss-120b, plus added key-normalization in _parse_json_fallback() (e.g., mapping NetIncome -> net_income) for resilient Pydantic structured output parsing.
+
+
+5. CHUNKING & TOKEN-LIMIT DIFFICULTIES (413 REQUEST TOO LARGE)
+--------------------------------------------------------------------------------
+- Difficulty faced:
+  * SemanticChunker grouped consecutive financial tables into oversized chunks (up to 21,769-25,010 characters each).
+  * Retrieving top_k=20 chunks sent 30,118 tokens in a single call, triggering Groq's HTTP 413 error (Limit: 8,000 TPM, Requested: 30,118).
+- Fix / Switch:
+  * Added a post-split cap (MAX_CHUNK_CHARS=1800, CHUNK_OVERLAP_CHARS=200) using RecursiveCharacterTextSplitter after SemanticChunker, preserving semantic boundaries while capping every chunk at <= 1,800 characters.
+  * Added context character budgets (16,000 chars max in /api/chat) and 429 rate-limit retry backoff in llm/azure_openai.py for multi-PDF ingestion.
+
+
+6. INCOMPLETE KPIs & WRONG FOOTNOTE EXTRACTION
+--------------------------------------------------------------------------------
+- Difficulty faced:
+  * Using a single broad RAG query for all 8 KPIs caused one financial statement to crowd out another within the 8,000 TPM budget (Apple missed Operating Cash Flow; Microsoft missed Balance Sheet Assets/Liabilities).
+  * For Tesla, the Balance Sheet query matched a small Variable Interest Entity (VIE) footnote table ($3,228 / $4,057) before the actual Consolidated Balance Sheet ($122,070 / $48,390).
+- Fix / Switch:
+  * Split KPI extraction in rag/kpi_extractor_rag.py into 3 focused, small-token passes:
+    1) Income Statement + Cash Flow
+    2) Balance Sheet (targeting primary line items and explicitly ignoring VIE/footnote sub-tables)
+    3) Risk Factors & Growth Drivers
+  * Result: All 6 numeric KPIs plus Risk Factors and Growth Drivers populated accurately for Apple, Microsoft, and Tesla.
+
+
+7. FRONTEND, CHAT UX & WINDOWS RUNTIME FIXES
+--------------------------------------------------------------------------------
+- Windows 0.0.0.0 issue:
+  * Uvicorn logs http://0.0.0.0:8000, which fails with ERR_ADDRESS_INVALID in Windows browsers; resolved by accessing http://localhost:8000.
+- Dashboard UI overlap & uniform formatting:
+  * Narrowed the sidebars (240px left / 290px right), changed .kpi-grid to repeat(auto-fit, minmax(240px, 1fr)), added ellipsis truncation, increased number size/spacing, and added CSS cache-busting (/static/style.css?v=4).
+  * Added format_financial_value() so all KPIs render uniformly as $#,###M (e.g., $391,035M).
+- Verifiable & conversational RAG chat:
+  * Added expandable source citations (PDF filename, company/year, retrieved excerpt) under bot replies and multi-turn chat memory (last 6 turns + Clear button), plus stopword filtering in hybrid search so follow-up questions retrieve exact financial statement tables reliably.
+
+
+8. FINAL WORKING ARCHITECTURE
+--------------------------------------------------------------------------------
+- PDF Parsing: pymupdf4llm (PDF -> Markdown)
+- Chunking: LangChain SemanticChunker + RecursiveCharacterTextSplitter (<= 1,800 chars/chunk)
+- Embeddings: Ollama (nomic-embed-text, 768 dims) locally via OpenAI-compatible API
+- Vector Store: Indexed SQLiteVectorStore (data/vector_index.db) with float32 BLOBs + vectorized hybrid search
+- LLM (Chat & KPI Extraction): Groq (openai/gpt-oss-120b) via OpenAI SDK (with Gemini/Ollama fallback)
+- Database: SQLite (data/investor_intelligence.db) via SQLAlchemy
+- Web App & UI: FastAPI + Jinja2 + Vanilla HTML/CSS/JS (with Source Citations & Multi-Turn Memory)
+
+
+9. 60-SECOND INTERVIEW SUMMARY
+--------------------------------------------------------------------------------
+"Initially, the architecture targeted Azure OpenAI, Azure AI Search, and Azure PostgreSQL, but Azure required credit card verification, so I redesigned the platform around OpenAI-compatible local and free-tier services. For storage, I used SQLite for KPIs and upgraded from a JSON file to an indexed SQLite float32 vector store (vector_index.db) with vectorized hybrid search. For embeddings, simple keyword hashing couldn't capture financial synonyms, and cloud embedding APIs had tight token-per-minute limits when running SemanticChunker across 100+ page 10-K reports, so I switched to Ollama (nomic-embed-text) locally for unlimited paragraph-level semantic embeddings. For LLM inference, I integrated Groq (openai/gpt-oss-120b after migrating off the retired llama-3.3-70b-versatile). During testing, I hit Groq's 8,000 TPM limit due to oversized semantic chunks and saw footnote tables confuse balance-sheet extraction, so I added a 1,800-character chunk cap, split RAG extraction into separate statement passes, and added multi-turn chat memory with verifiable PDF source citations—resulting in a complete, zero-cost RAG platform."

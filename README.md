@@ -1,0 +1,74 @@
+# AI-Powered Investor Intelligence Platform
+
+An end-to-end RAG (Retrieval-Augmented Generation) platform for financial report analysis, automated KPI extraction, and conversational document Q&A with source citations — configured to run **100% free with no credit card required** using **Ollama** + **Groq** + **SQLite** (with optional Azure cloud support).
+
+---
+
+## Key Features
+
+* **PDF Ingestion & Smart Chunking:** Converts 10-K/annual report PDFs to Markdown (`PyMuPDF4LLM`) and splits them semantically (`SemanticChunker` + `RecursiveCharacterTextSplitter`, ≤ 1,800 chars/chunk).
+* **Local Neural Embeddings:** Uses **Ollama (`nomic-embed-text`, 768-dim)** locally for paragraph-level semantic understanding with zero API rate limits.
+* **Indexed Vector Database:** `SQLiteVectorStore` (`data/vector_index.db`) stores float32 vector BLOBs with indexed `(company, year)` metadata and vectorized cosine + stopword-filtered keyword hybrid search.
+* **Structured KPI Extraction:** Multi-pass RAG extraction via **Groq (`openai/gpt-oss-120b`)** + Pydantic schemas populates 6 core metrics (`Revenue`, `Net Income`, `Operating Income`, `Operating Cash Flow`, `Total Assets`, `Total Liabilities`), `Top Risk Factors`, and `Top Growth Drivers` formatted uniformly in `$#,###M`.
+* **Conversational AI Analyst:** Multi-turn chat memory (`history`) with expandable **source citations** showing the exact PDF filename and retrieved excerpt.
+* **Interactive Dashboard:** FastAPI + Jinja2 UI (`http://localhost:8000`) with drag-and-drop PDF upload, KPI comparison cards, company deep-dive inspector, and collapsible right-side chat panel.
+
+---
+
+## Prerequisites
+
+* Python 3.12+
+* [Ollama](https://ollama.com) installed locally
+* A free [Groq API key](https://console.groq.com/keys) (no credit card required)
+
+---
+
+## Setup & Run
+
+### 1. Pull the Local Embedding Model
+```bash
+ollama pull nomic-embed-text
+```
+
+### 2. Create & Activate Virtual Environment
+```bat
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+### 3. Configure Environment Variables
+Copy `.env.example` to `.env` and add your `GROQ_API_KEY`:
+```bat
+copy .env.example .env
+```
+
+### 4. Ingest PDF Reports
+Place PDFs named like `2024_Apple.pdf` in `data/raw_pdfs/` and run:
+```bat
+python -m ingestion.ingest_documents
+```
+
+### 5. Start the Application
+```bat
+python app.py
+```
+Open **`http://localhost:8000`** in your browser.
+
+---
+
+## Technology Stack
+
+* **Backend & UI:** FastAPI, Uvicorn, Jinja2, HTML/CSS/JS
+* **Document Processing:** PyMuPDF4LLM, LangChain `SemanticChunker` & `RecursiveCharacterTextSplitter`
+* **Embeddings:** Ollama (`nomic-embed-text`) via OpenAI-compatible API
+* **LLM Inference:** Groq (`openai/gpt-oss-120b`) via OpenAI SDK (Gemini, Ollama, and Azure OpenAI also supported)
+* **Storage:** SQLite (`data/investor_intelligence.db` for KPIs via SQLAlchemy; `data/vector_index.db` for indexed vectors)
+* **Optional Cloud Deployment:** Docker, Azure Kubernetes Service (`k8s/`), Azure AI Search, Azure PostgreSQL
+
+---
+
+## Security Notes
+
+* Never commit `.env` or live API keys to source control (`.env` and `*.db` are ignored in `.gitignore`).
+* Use `.env.example` as a safe template when sharing the repository.
