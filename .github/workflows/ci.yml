@@ -1,0 +1,64 @@
+name: CI Checks
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify App, Vector Store, Formatting & Templates
+        run: |
+          python - <<'EOF'
+          import tempfile
+          from pathlib import Path
+          from types import SimpleNamespace
+          import app
+          from database.metrics import format_financial_value
+          from vectorstore.sqlite_store import SQLiteVectorStore
+          from rag.kpi_extractor_rag import retrieve_context, MAX_CONTEXT_CHARS
+
+          D = chr(36)
+          assert format_financial_value("391035") == D + "391,035M"
+          assert format_financial_value("(1250)") == "-" + D + "1,250M"
+
+          class DummyEmb:
+              def embed_documents(self, texts):
+                  return [[1.0, 0.0] if "apple" in t.lower() else [0.0, 1.0] for t in texts]
+              def embed_query(self, t):
+                  return [1.0, 0.0] if "apple" in t.lower() else [0.0, 1.0]
+
+          with tempfile.TemporaryDirectory() as d:
+              vs = SQLiteVectorStore(Path(d) / "v.db", legacy_json_path=Path(d) / "none.json")
+              vs.upload_chunks(
+                  [SimpleNamespace(page_content="Apple net sales 391035")],
+                  DummyEmb(), "Apple", "2024", "2024_Apple.pdf"
+              )
+              res = vs.search("Apple revenue", embeddings=DummyEmb(), company="Apple", year=2024, top_k=1)
+              assert len(res) == 1 and res[0].metadata["source_file"] == "2024_Apple.pdf"
+
+          html = app.templates.get_template("dashboard.html").render(
+              request=None, metrics=[], total_companies=0, total_reports=0
+          )
+          assert "FinSightAI" in html
+          print("CI verification passed!")
+          EOF
