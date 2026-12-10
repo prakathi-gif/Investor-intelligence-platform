@@ -25,7 +25,15 @@ class PDFToMarkdownConverter:
         output_path = Path(output_dir)
         output_path.mkdir(parents=True, exist_ok=True)
 
-        markdown_content = pymupdf4llm.to_markdown(str(pdf_file))
+        page_chunks = pymupdf4llm.to_markdown(str(pdf_file), page_chunks=True)
+        parts: list[str] = []
+        for idx, page in enumerate(page_chunks, start=1):
+            meta = page.get("metadata") or {}
+            page_num = meta.get("page_number") or idx
+            page_text = (page.get("text") or "").strip()
+            if page_text:
+                parts.append(f"<!-- page: {page_num} -->\n\n{page_text}")
+        markdown_content = "\n\n".join(parts)
 
         markdown_file = output_path / f"{pdf_file.stem}.md"
 

@@ -48,12 +48,32 @@ Place PDFs named like `2024_Apple.pdf` in `data/raw_pdfs/` and run:
 ```bat
 python -m ingestion.ingest_documents
 ```
+To ingest **only new or modified PDFs** (tracked by SHA-256 hash):
+```bat
+python -m ingestion.ingest_documents --sync
+```
 
 ### 5. Start the Application
 ```bat
 python app.py
 ```
 Open **`http://localhost:8000`** in your browser.
+
+### 6. Evaluate RAG Quality & Monitor
+Run offline retrieval evaluation (Context Precision & Context Recall):
+```bat
+python -m rag.evaluate
+```
+Run full retrieval + live generation evaluation (adds Faithfulness & Answer Relevancy):
+```bat
+python -m rag.evaluate --live
+```
+Monitoring & health endpoints: `GET /health`, `GET /api/monitoring`, `POST /api/feedback`, `POST /api/chat/stream`.
+
+### 7. Docker Compose Deployment (Optional)
+```bash
+docker compose up --build
+```
 
 ---
 

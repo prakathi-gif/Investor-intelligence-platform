@@ -34,7 +34,11 @@ jobs:
           from types import SimpleNamespace
           import app
           from database.metrics import format_financial_value
+          from database.monitoring import log_query, record_feedback, get_monitoring_summary
           from vectorstore.sqlite_store import SQLiteVectorStore
+          from rag.reranker import rerank_documents
+          from rag.context_optimizer import optimize_context
+          from rag.validator import validate_answer
           from rag.kpi_extractor_rag import retrieve_context, MAX_CONTEXT_CHARS
 
           D = chr(36)
@@ -49,16 +53,22 @@ jobs:
 
           with tempfile.TemporaryDirectory() as d:
               vs = SQLiteVectorStore(Path(d) / "v.db", legacy_json_path=Path(d) / "none.json")
-              vs.upload_chunks(
-                  [SimpleNamespace(page_content="Apple net sales 391035")],
-                  DummyEmb(), "Apple", "2024", "2024_Apple.pdf"
-              )
-              res = vs.search("Apple revenue", embeddings=DummyEmb(), company="Apple", year=2024, top_k=1)
-              assert len(res) == 1 and res[0].metadata["source_file"] == "2024_Apple.pdf"
+              doc = SimpleNamespace(page_content="Apple net sales were 391035 million in 2024.", metadata={"page_number": 31})
+              vs.upload_chunks([doc], DummyEmb(), "Apple", "2024", "2024_Apple.pdf")
+              res = vs.search("Apple revenue", embeddings=DummyEmb(), company="Apple", year=2024, top_k=4)
+              reranked = rerank_documents("Apple revenue", res, top_n=2)
+              ctx, used = optimize_context("Apple revenue", reranked, max_chars=2000)
+              val = validate_answer("Apple net sales were 391,035 million.", used)
+              assert len(reranked) == 1 and reranked[0].metadata["page_number"] == 31
+              assert val["status"] == "verified"
+
+          qid = log_query("test question", "Apple", 2024, "answer", 12, "verified", 0.95, 1)
+          assert qid and record_feedback(qid, "up")
+          assert get_monitoring_summary()["total_queries"] >= 1
 
           html = app.templates.get_template("dashboard.html").render(
               request=None, metrics=[], total_companies=0, total_reports=0
           )
-          assert "FinSightAI" in html
+          assert "FinSightAI" in html and "chat-meta-row" in html
           print("CI verification passed!")
           EOF

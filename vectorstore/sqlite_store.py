@@ -1,3 +1,4 @@
+from collections import OrderedDict
 from contextlib import contextmanager
 import json
 import re
@@ -21,7 +22,8 @@ _STOPWORDS = frozenset({
 
 
 def _tokenize(text: str, drop_stopwords: bool = False) -> set[str]:
-    tokens = set(_TOKEN_RE.findall((text or "").lower()))
+    normalized = re.sub(r"(?<=\d),(?=\d)", "", (text or "").lower())
+    tokens = set(_TOKEN_RE.findall(normalized))
     if drop_stopwords:
         filtered = tokens - _STOPWORDS
         return filtered or tokens
@@ -39,6 +41,8 @@ class SQLiteVectorStore:
         self.db_path = Path(db_path)
         self.legacy_json_path = Path(legacy_json_path)
         self.client = self
+        self._query_vec_cache: OrderedDict[tuple[str, str | None, str], np.ndarray] = OrderedDict()
+        self._max_cache_size = 256
         self._init_db()
         self._migrate_legacy_json_if_empty()
 
@@ -64,6 +68,7 @@ class SQLiteVectorStore:
                     year TEXT NOT NULL,
                     source_file TEXT NOT NULL,
                     chunk_index INTEGER NOT NULL DEFAULT 0,
+                    page_number INTEGER,
                     content TEXT NOT NULL,
                     vector BLOB NOT NULL,
                     norm REAL NOT NULL,
@@ -71,6 +76,9 @@ class SQLiteVectorStore:
                 )
                 """
             )
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(chunks)").fetchall()}
+            if "page_number" not in cols:
+                conn.execute("ALTER TABLE chunks ADD COLUMN page_number INTEGER")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_chunks_company_year ON chunks (LOWER(company), year)"
             )
@@ -135,7 +143,10 @@ class SQLiteVectorStore:
         vectors = embeddings.embed_documents(texts) if texts else []
 
         rows = []
-        for idx, (text, raw_vec) in enumerate(zip(texts, vectors)):
+        for idx, (chunk, raw_vec) in enumerate(zip(chunks, vectors)):
+            text = chunk.page_content
+            meta = getattr(chunk, "metadata", None) or {}
+            page_num = meta.get("page_number")
             vec = np.asarray(raw_vec, dtype=np.float32)
             norm = float(np.linalg.norm(vec))
             rows.append(
@@ -145,6 +156,7 @@ class SQLiteVectorStore:
                     str(year),
                     source_file,
                     idx,
+                    int(page_num) if page_num is not None else None,
                     text,
                     vec.tobytes(),
                     norm,
@@ -158,8 +170,8 @@ class SQLiteVectorStore:
                 conn.executemany(
                     """
                     INSERT INTO chunks
-                    (id, company, year, source_file, chunk_index, content, vector, norm, dim)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, company, year, source_file, chunk_index, page_number, content, vector, norm, dim)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     rows,
                 )
@@ -185,7 +197,7 @@ class SQLiteVectorStore:
             params.append(str(year).strip())
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = f"SELECT id, company, year, source_file, chunk_index, content, vector, norm, dim FROM chunks {where_sql}"
+        sql = f"SELECT id, company, year, source_file, chunk_index, page_number, content, vector, norm, dim FROM chunks {where_sql}"
 
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
@@ -194,7 +206,19 @@ class SQLiteVectorStore:
             return []
 
         embedder = embeddings or LocalHashEmbeddings()
-        q_vec = np.asarray(embedder.embed_query(query), dtype=np.float32)
+        cache_key = (
+            type(embedder).__name__,
+            getattr(embedder, "model", None),
+            query,
+        )
+        if cache_key in self._query_vec_cache:
+            self._query_vec_cache.move_to_end(cache_key)
+            q_vec = self._query_vec_cache[cache_key]
+        else:
+            q_vec = np.asarray(embedder.embed_query(query), dtype=np.float32)
+            self._query_vec_cache[cache_key] = q_vec
+            if len(self._query_vec_cache) > self._max_cache_size:
+                self._query_vec_cache.popitem(last=False)
         q_norm = float(np.linalg.norm(q_vec))
         q_dim = int(q_vec.shape[0])
         q_tokens = _tokenize(query, drop_stopwords=True)
@@ -235,6 +259,7 @@ class SQLiteVectorStore:
                     "year": row["year"],
                     "source_file": row["source_file"],
                     "chunk_index": row["chunk_index"],
+                    "page_number": row["page_number"],
                     "score": round(float(score), 4),
                 },
             )

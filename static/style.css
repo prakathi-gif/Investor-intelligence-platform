@@ -1400,3 +1400,62 @@ body {
     color: var(--text-muted);
     line-height: 1.4;
 }
+
+.chat-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    flex-wrap: wrap;
+}
+
+.validation-badge {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+}
+
+.val-verified {
+    color: var(--accent-green);
+    background: var(--accent-green-bg);
+}
+
+.val-partial {
+    color: var(--accent-amber);
+    background: var(--accent-amber-bg);
+}
+
+.val-unverified {
+    color: var(--accent-red);
+    background: var(--accent-red-bg);
+}
+
+.chat-latency {
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
+.chat-feedback-group {
+    margin-left: auto;
+    display: flex;
+    gap: 4px;
+}
+
+.fb-btn {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 1px 6px;
+    font-size: 11px;
+    cursor: pointer;
+    opacity: 0.7;
+    transition: all 0.2s ease;
+}
+
+.fb-btn:hover,
+.fb-btn.active {
+    opacity: 1;
+    border-color: var(--accent-blue);
+    background: var(--accent-blue-bg);
+}

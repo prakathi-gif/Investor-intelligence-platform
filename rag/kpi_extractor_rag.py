@@ -5,6 +5,8 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field
 
 from llm.azure_openai import get_structured_completion, is_llm_configured
+from rag.context_optimizer import optimize_context
+from rag.reranker import rerank_documents
 from vectorstore import get_retriever, get_vector_store
 
 load_dotenv()
@@ -104,33 +106,28 @@ def _collect_context(
     queries: list[tuple[str, int]],
     max_chars: int = MAX_CONTEXT_CHARS,
 ) -> str:
-    """Retrieve and deduplicate top chunks across multiple focused queries within a char budget."""
-    seen: set[str] = set()
-    parts: list[str] = []
-    total_chars = 0
+    """Retrieve, rerank, deduplicate, and optimize top chunks across queries within a char budget."""
+    collected: list = []
+    seen_text: set[str] = set()
 
     for query, top_k in queries:
         docs = retriever.invoke(
             query=query,
             company=company,
             year=year,
-            top_k=top_k,
+            top_k=max(top_k * 2, 6),
         )
-        for doc in docs:
+        reranked = rerank_documents(query, docs, top_n=top_k)
+        for doc in reranked:
             text = (doc.page_content or "").strip()
-            if not text or text in seen:
+            if not text or text in seen_text:
                 continue
-            seen.add(text)
+            seen_text.add(text)
+            collected.append(doc)
 
-            remaining = max_chars - total_chars
-            if remaining <= 200:
-                return "\n\n".join(parts)
-            if len(text) > remaining:
-                text = text[:remaining]
-            parts.append(text)
-            total_chars += len(text)
-
-    return "\n\n".join(parts)
+    combined_query = " ".join(q for q, _ in queries)
+    optimized, _ = optimize_context(combined_query, collected, max_chars=max_chars)
+    return optimized
 
 
 def retrieve_context(

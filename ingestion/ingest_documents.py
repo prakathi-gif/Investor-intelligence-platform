@@ -1,15 +1,26 @@
-import os
+import hashlib
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+from database.monitoring import get_tracked_file_hashes, upsert_tracked_file
+from database.save_metrics import save_metrics
 from ingestion.pdf_to_markdown import PDFToMarkdownConverter
 from ingestion.semantic_chunker import chunk_markdown
 from rag.kpi_extractor_rag import extract_financial_metrics
-from database.save_metrics import save_metrics
 from vectorstore import get_embeddings, get_retriever, get_vector_store
 
 load_dotenv()
+
+
+def file_sha256(path: Path) -> str:
+    """Compute SHA-256 hex digest of a file."""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def parse_company_year(pdf_file: Path) -> tuple[str, str]:
@@ -38,9 +49,7 @@ def ingest_document(
     embeddings,
     vector_store
 ) -> None:
-    """
-    Ingest a single PDF document.
-    """
+    """Ingest a single PDF document and record its content hash."""
     pdf_file = Path(pdf_path)
 
     company, year = parse_company_year(pdf_file)
@@ -61,44 +70,54 @@ def ingest_document(
     print(f"Generated {len(chunks)} chunks for {pdf_file.name}")
 
     vector_store.upload_chunks(
-        chunks=chunks, 
+        chunks=chunks,
         embeddings=embeddings,
         company=company,
         year=year,
         source_file=pdf_file.name
     )
 
-    # Extract financial metrics using the newly ingested data
     metrics = extract_financial_metrics(
         retriever=get_retriever(vector_store, embeddings=embeddings),
         company=company,
         year=int(year) if year.isdigit() else None
     )
 
-    # Persist metrics to database
     if metrics:
         save_metrics(company=company, year=int(year) if str(year).isdigit() else "", metrics=metrics)
 
+    upsert_tracked_file(
+        file_name=pdf_file.name,
+        sha256=file_sha256(pdf_file),
+        chunks_count=len(chunks),
+    )
 
-def ingest_directory(input_dir: str) -> None:
-    """
-    Ingest all PDFs from a directory.
-    """
+
+def ingest_directory(input_dir: str, only_changed: bool = False) -> list[str]:
+    """Ingest all PDFs (or only new/modified PDFs when only_changed=True) from a directory."""
     embeddings = get_embeddings()
     vector_store = get_vector_store()
 
-    pdf_files = list(Path(input_dir).glob("*.pdf"))
+    pdf_files = sorted(Path(input_dir).glob("*.pdf"))
+    tracked = get_tracked_file_hashes() if only_changed else {}
 
     print(f"Found {len(pdf_files)} PDF(s)")
+    processed: list[str] = []
 
     for pdf_file in pdf_files:
+        if only_changed and tracked.get(pdf_file.name) == file_sha256(pdf_file):
+            print(f"Skipping unchanged {pdf_file.name}")
+            continue
         ingest_document(
             pdf_path=str(pdf_file),
             embeddings=embeddings,
             vector_store=vector_store
         )
+        processed.append(pdf_file.name)
+
+    return processed
 
 
 if __name__ == "__main__":
-    ingest_directory("data/raw_pdfs")
-    # ingest_document("data/raw_pdfs/2024_Apple.pdf")
+    sync_mode = "--sync" in sys.argv
+    ingest_directory("data/raw_pdfs", only_changed=sync_mode)

@@ -8,9 +8,12 @@ from dotenv import load_dotenv
 from database.metrics import get_metrics
 from database.postgres_sql import create_database
 from database.create_table import create_tables
+from database.monitoring import ensure_monitoring_tables
 from vectorstore.create_index import create_index
 from routes.ingestion import router as ingestion_router
 from routes.chat import router as chat_router
+from routes.health import router as health_router
+from routes.monitoring import router as monitoring_router
 
 load_dotenv()
 
@@ -26,6 +29,7 @@ def startup_event():
     """
     create_database()
     create_tables()
+    ensure_monitoring_tables()
     
     try:
         create_index(
@@ -46,6 +50,17 @@ app.include_router(
     chat_router,
     prefix="/api",
     tags=["Chat"]
+)
+
+app.include_router(
+    monitoring_router,
+    prefix="/api",
+    tags=["Monitoring"]
+)
+
+app.include_router(
+    health_router,
+    tags=["Health"]
 )
 
 app.mount(
@@ -85,13 +100,6 @@ def metrics():
     return JSONResponse(
         content=get_metrics()
     )
-
-
-@app.get("/health")
-def health():
-    return {
-        "status": "healthy"
-    }
 
 
 if __name__ == "__main__":
