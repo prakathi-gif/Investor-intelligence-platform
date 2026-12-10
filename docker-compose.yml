@@ -16,9 +16,10 @@ services:
     env_file:
       - .env
     environment:
+      - PORT=8000
       - OLLAMA_BASE_URL=http://ollama:11434/v1
     volumes:
-      - ./data:/app/data
+      - ./data:/home/user/app/data
     depends_on:
       - ollama
     restart: unless-stopped

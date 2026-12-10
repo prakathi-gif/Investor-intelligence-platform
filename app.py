@@ -3,12 +3,17 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 import os
+import threading
+import time
+import urllib.request
+from pathlib import Path
 from dotenv import load_dotenv
 
 from database.metrics import get_metrics
 from database.postgres_sql import create_database
 from database.create_table import create_tables
 from database.monitoring import ensure_monitoring_tables
+from llm.azure_openai import is_llm_configured
 from vectorstore.create_index import create_index
 from routes.ingestion import router as ingestion_router
 from routes.chat import router as chat_router
@@ -22,6 +27,41 @@ app = FastAPI(
 )
 
 
+def _background_seed_if_empty() -> None:
+    """In cloud deployments (e.g. HF Spaces), ingest bundled PDFs once in background if DB is empty."""
+    try:
+        if get_metrics():
+            return
+        if not is_llm_configured():
+            print("Skipping auto-ingest: no LLM API key configured yet.")
+            return
+        raw_dir = Path("data/raw_pdfs")
+        if not raw_dir.exists() or not list(raw_dir.glob("*.pdf")):
+            return
+
+        # Wait up to 90s for local Ollama embedding model if configured
+        ollama_base = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1").rstrip("/")
+        tags_url = ollama_base.replace("/v1", "") + "/api/tags"
+        embed_model = os.getenv("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text")
+        if embed_model:
+            for _ in range(45):
+                try:
+                    with urllib.request.urlopen(tags_url, timeout=2) as resp:
+                        body = resp.read().decode("utf-8", errors="ignore")
+                        if embed_model in body:
+                            break
+                except Exception:
+                    pass
+                time.sleep(2)
+
+        from ingestion.ingest_documents import ingest_directory
+        print("Starting background initial ingestion of data/raw_pdfs...")
+        ingest_directory(str(raw_dir), only_changed=True)
+        print("Background initial ingestion complete.")
+    except Exception as exc:
+        print(f"Warning: Background auto-ingest failed: {exc}")
+
+
 @app.on_event("startup")
 def startup_event():
     """
@@ -30,7 +70,7 @@ def startup_event():
     create_database()
     create_tables()
     ensure_monitoring_tables()
-    
+
     try:
         create_index(
             endpoint=os.getenv("AZURE_SEARCH_ENDPOINT"),
@@ -39,6 +79,9 @@ def startup_event():
         )
     except Exception as e:
         print(f"Warning: Could not create vector index: {e}")
+
+    if os.getenv("AUTO_INGEST_ON_EMPTY", "").lower() in ("1", "true", "yes"):
+        threading.Thread(target=_background_seed_if_empty, daemon=True).start()
 
 app.include_router(
     ingestion_router,

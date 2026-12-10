@@ -20,3 +20,9 @@ venv/
 
 # Documentation
 *.md
+
+# Local databases
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/eval_report.json

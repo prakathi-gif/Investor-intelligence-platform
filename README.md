@@ -1,3 +1,12 @@
+---
+title: FinSightAI Investor Intelligence
+emoji: 📊
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+---
+
 # AI-Powered Investor Intelligence Platform
 
 An end-to-end RAG (Retrieval-Augmented Generation) platform for financial report analysis, automated KPI extraction, and conversational document Q&A with source citations — configured to run **100% free with no credit card required** using **Ollama** + **Groq** + **SQLite** (with optional Azure cloud support).
@@ -70,10 +79,15 @@ python -m rag.evaluate --live
 ```
 Monitoring & health endpoints: `GET /health`, `GET /api/monitoring`, `POST /api/feedback`, `POST /api/chat/stream`.
 
-### 7. Docker Compose Deployment (Optional)
+### 7. Docker Compose Deployment (Local)
 ```bash
 docker compose up --build
 ```
+
+### 8. Free Cloud Deployment (Hugging Face Spaces - No Credit Card)
+1. Create a new **Docker** Space on [huggingface.co/new-space](https://huggingface.co/new-space) (free CPU basic: 2 vCPU, 16 GB RAM).
+2. Add your `GROQ_API_KEY` under **Settings → Variables and secrets → New secret**.
+3. Push this repository to the Space's Git remote (or connect/mirror it). The container automatically starts **Ollama (`nomic-embed-text`)**, runs **FastAPI** on port `7860`, and ingests the sample PDFs in the background.
 
 ---
 
