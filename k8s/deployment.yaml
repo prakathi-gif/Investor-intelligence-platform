@@ -1,32 +1,72 @@
 apiVersion: apps/v1
 kind: Deployment
-
 metadata:
   name: invint
-
+  labels:
+    app: invint
 spec:
   replicas: 1
-
   selector:
     matchLabels:
       app: invint
-
   template:
     metadata:
       labels:
         app: invint
-
     spec:
       containers:
-      - name: invint
-
-        image: invintelligence.azurecr.io/invint:latest
-
-        imagePullPolicy: Always
-
-        envFrom:
-        - secretRef:
-            name: invint-secrets
-
-        ports:
-        - containerPort: 8000
+        - name: invint
+          image: invint:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          env:
+            - name: PORT
+              value: "8000"
+            - name: LLM_PROVIDER
+              value: "groq"
+            - name: GROQ_MODEL
+              value: "openai/gpt-oss-120b"
+            - name: OLLAMA_EMBEDDING_MODEL
+              value: "nomic-embed-text"
+            - name: OLLAMA_BASE_URL
+              value: "http://127.0.0.1:11434/v1"
+            - name: AUTO_INGEST_ON_EMPTY
+              value: "true"
+            - name: GROQ_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: invint-secrets
+                  key: GROQ_API_KEY
+                  optional: true
+          volumeMounts:
+            - name: data-storage
+              mountPath: /home/user/app/data
+            - name: ollama-models
+              mountPath: /home/user/.ollama
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "4Gi"
+              cpu: "2000m"
+      volumes:
+        - name: data-storage
+          persistentVolumeClaim:
+            claimName: invint-data-pvc
+        - name: ollama-models
+          persistentVolumeClaim:
+            claimName: invint-ollama-pvc
