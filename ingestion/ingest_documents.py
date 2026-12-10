@@ -1,5 +1,6 @@
 import hashlib
 import sys
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -93,7 +94,11 @@ def ingest_document(
     )
 
 
-def ingest_directory(input_dir: str, only_changed: bool = False) -> list[str]:
+def ingest_directory(
+    input_dir: str,
+    only_changed: bool = False,
+    inter_file_delay: float = 0.0,
+) -> list[str]:
     """Ingest all PDFs (or only new/modified PDFs when only_changed=True) from a directory."""
     embeddings = get_embeddings()
     vector_store = get_vector_store()
@@ -108,6 +113,8 @@ def ingest_directory(input_dir: str, only_changed: bool = False) -> list[str]:
         if only_changed and tracked.get(pdf_file.name) == file_sha256(pdf_file):
             print(f"Skipping unchanged {pdf_file.name}")
             continue
+        if processed and inter_file_delay > 0:
+            time.sleep(inter_file_delay)
         ingest_document(
             pdf_path=str(pdf_file),
             embeddings=embeddings,

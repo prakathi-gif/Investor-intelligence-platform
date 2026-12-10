@@ -84,7 +84,22 @@ Monitoring & health endpoints: `GET /health`, `GET /api/monitoring`, `POST /api/
 docker compose up --build
 ```
 
-### 8. Free Cloud Deployment (Hugging Face Spaces - No Credit Card)
+### 8. Free Cloud Deployment (Render — Direct from GitHub, No Credit Card)
+1. Go to [dashboard.render.com](https://dashboard.render.com) → **New +** → **Web Service** (or **Blueprint** using `render.yaml`).
+2. Connect `https://github.com/prakathi-gif/Investor-intelligence-platform` (`main` branch).
+3. Settings:
+   - **Runtime:** `Python 3`
+   - **Build Command:** `pip install -r requirements.txt`
+   - **Start Command:** `uvicorn app:app --host 0.0.0.0 --port $PORT`
+   - **Instance Type:** **Free** (512 MB RAM, no card)
+4. Under **Environment Variables**, add:
+   - `GROQ_API_KEY` = your Groq API key (`gsk_...`)
+   - `LLM_PROVIDER` = `groq`
+   - `GROQ_MODEL` = `openai/gpt-oss-120b`
+   - `AUTO_INGEST_ON_EMPTY` = `true`
+   - *(Optional for cloud neural embeddings on Render:)* `EMBEDDING_PROVIDER` = `gemini`, `GEMINI_API_KEY` = your AI Studio key, `GEMINI_EMBEDDING_MODEL` = `gemini-embedding-001`
+
+### 9. Free Cloud Deployment (Hugging Face Spaces — Keeps Ollama, 16 GB RAM)
 1. Create a new **Docker** Space on [huggingface.co/new-space](https://huggingface.co/new-space) (free CPU basic: 2 vCPU, 16 GB RAM).
 2. Add your `GROQ_API_KEY` under **Settings → Variables and secrets → New secret**.
 3. Push this repository to the Space's Git remote (or connect/mirror it). The container automatically starts **Ollama (`nomic-embed-text`)**, runs **FastAPI** on port `7860`, and ingests the sample PDFs in the background.

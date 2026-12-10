@@ -44,10 +44,23 @@ def _is_ollama_embeddings_configured() -> bool:
     return is_configured(os.getenv("OLLAMA_EMBEDDING_MODEL"))
 
 
+def _is_gemini_embeddings_configured() -> bool:
+    if os.getenv("USE_LOCAL_EMBEDDINGS", "").lower() in ("1", "true", "yes"):
+        return False
+    return is_configured(os.getenv("GEMINI_API_KEY")) and is_configured(
+        os.getenv("GEMINI_EMBEDDING_MODEL")
+    )
+
+
 def get_embeddings():
-    """Return Azure, Ollama, or fallback local hash embeddings based on .env config."""
+    """Return Azure, Ollama, Gemini, or fallback local hash embeddings based on .env config."""
     load_dotenv(override=True)
-    if _is_azure_openai_embeddings_configured():
+    if os.getenv("USE_LOCAL_EMBEDDINGS", "").lower() in ("1", "true", "yes"):
+        return LocalHashEmbeddings()
+
+    preferred = (os.getenv("EMBEDDING_PROVIDER") or "").strip().lower()
+
+    if _is_azure_openai_embeddings_configured() and preferred in ("", "azure"):
         from langchain_openai import AzureOpenAIEmbeddings
 
         return AzureOpenAIEmbeddings(
@@ -57,7 +70,7 @@ def get_embeddings():
             api_version=os.getenv("AZURE_OPENAI_API_VERSION"),
         )
 
-    if _is_ollama_embeddings_configured():
+    if _is_ollama_embeddings_configured() and preferred in ("", "ollama"):
         from langchain_openai import OpenAIEmbeddings
 
         return OpenAIEmbeddings(
@@ -67,6 +80,21 @@ def get_embeddings():
             check_embedding_ctx_length=False,
             chunk_size=64,
             skip_empty=True,
+        )
+
+    if (preferred == "gemini" and is_configured(os.getenv("GEMINI_API_KEY"))) or _is_gemini_embeddings_configured():
+        from langchain_openai import OpenAIEmbeddings
+
+        return OpenAIEmbeddings(
+            model=os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"),
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+            api_key=os.getenv("GEMINI_API_KEY"),
+            check_embedding_ctx_length=False,
+            chunk_size=16,
+            skip_empty=True,
+            max_retries=5,
+            retry_min_seconds=5,
+            retry_max_seconds=30,
         )
 
     return LocalHashEmbeddings()

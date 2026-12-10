@@ -39,16 +39,17 @@ def _background_seed_if_empty() -> None:
         if not raw_dir.exists() or not list(raw_dir.glob("*.pdf")):
             return
 
-        # Wait up to 90s for local Ollama embedding model if configured
-        ollama_base = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1").rstrip("/")
-        tags_url = ollama_base.replace("/v1", "") + "/api/tags"
-        embed_model = os.getenv("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text")
-        if embed_model:
+        # Wait up to 90s only when Ollama embeddings are explicitly configured
+        ollama_model = (os.getenv("OLLAMA_EMBEDDING_MODEL") or "").strip()
+        emb_provider = (os.getenv("EMBEDDING_PROVIDER") or "").strip().lower()
+        if ollama_model and emb_provider in ("", "ollama"):
+            ollama_base = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1").rstrip("/")
+            tags_url = ollama_base.replace("/v1", "") + "/api/tags"
             for _ in range(45):
                 try:
                     with urllib.request.urlopen(tags_url, timeout=2) as resp:
                         body = resp.read().decode("utf-8", errors="ignore")
-                        if embed_model in body:
+                        if ollama_model in body:
                             break
                 except Exception:
                     pass
@@ -56,7 +57,7 @@ def _background_seed_if_empty() -> None:
 
         from ingestion.ingest_documents import ingest_directory
         print("Starting background initial ingestion of data/raw_pdfs...")
-        ingest_directory(str(raw_dir), only_changed=True)
+        ingest_directory(str(raw_dir), only_changed=True, inter_file_delay=25.0)
         print("Background initial ingestion complete.")
     except Exception as exc:
         print(f"Warning: Background auto-ingest failed: {exc}")
