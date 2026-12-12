@@ -1,6 +1,40 @@
+import os
 from pathlib import Path
 
-import pymupdf4llm
+import pymupdf
+
+
+def _is_low_memory_env() -> bool:
+    """Use lightweight PyMuPDF extraction on memory-constrained hosts like Render Free (512 MB)."""
+    return bool(
+        os.getenv("RENDER")
+        or os.getenv("LOW_MEMORY_PDF", "").lower() in ("1", "true", "yes")
+    )
+
+
+def _extract_markdown_lightweight(pdf_file: Path) -> str:
+    """Extract page-tagged text and Markdown tables using pure PyMuPDF without ONNX layout models."""
+    parts: list[str] = []
+    doc = pymupdf.open(str(pdf_file))
+    try:
+        for idx, page in enumerate(doc, start=1):
+            chunks: list[str] = []
+            text = (page.get_text("text") or "").strip()
+            if text:
+                chunks.append(text)
+            try:
+                tables = page.find_tables()
+                for tbl in getattr(tables, "tables", []):
+                    md_tbl = (tbl.to_markdown() or "").strip()
+                    if md_tbl:
+                        chunks.append(md_tbl)
+            except Exception:
+                pass
+            if chunks:
+                parts.append(f"<!-- page: {idx} -->\n\n" + "\n\n".join(chunks))
+    finally:
+        doc.close()
+    return "\n\n".join(parts)
 
 
 class PDFToMarkdownConverter:
@@ -25,15 +59,20 @@ class PDFToMarkdownConverter:
         output_path = Path(output_dir)
         output_path.mkdir(parents=True, exist_ok=True)
 
-        page_chunks = pymupdf4llm.to_markdown(str(pdf_file), page_chunks=True)
-        parts: list[str] = []
-        for idx, page in enumerate(page_chunks, start=1):
-            meta = page.get("metadata") or {}
-            page_num = meta.get("page_number") or idx
-            page_text = (page.get("text") or "").strip()
-            if page_text:
-                parts.append(f"<!-- page: {page_num} -->\n\n{page_text}")
-        markdown_content = "\n\n".join(parts)
+        if _is_low_memory_env():
+            markdown_content = _extract_markdown_lightweight(pdf_file)
+        else:
+            import pymupdf4llm
+
+            page_chunks = pymupdf4llm.to_markdown(str(pdf_file), page_chunks=True)
+            parts: list[str] = []
+            for idx, page in enumerate(page_chunks, start=1):
+                meta = page.get("metadata") or {}
+                page_num = meta.get("page_number") or idx
+                page_text = (page.get("text") or "").strip()
+                if page_text:
+                    parts.append(f"<!-- page: {page_num} -->\n\n{page_text}")
+            markdown_content = "\n\n".join(parts)
 
         markdown_file = output_path / f"{pdf_file.stem}.md"
 

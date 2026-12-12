@@ -1,5 +1,7 @@
+import gc
 import hashlib
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -13,6 +15,8 @@ from rag.kpi_extractor_rag import extract_financial_metrics
 from vectorstore import get_embeddings, get_retriever, get_vector_store
 
 load_dotenv()
+
+INGESTION_LOCK = threading.Lock()
 
 
 def file_sha256(path: Path) -> str:
@@ -48,7 +52,8 @@ def parse_company_year(pdf_file: Path) -> tuple[str, str]:
 def ingest_document(
     pdf_path: str,
     embeddings,
-    vector_store
+    vector_store,
+    reuse_existing_markdown: bool = False,
 ) -> None:
     """Ingest a single PDF document and record its content hash."""
     pdf_file = Path(pdf_path)
@@ -56,48 +61,54 @@ def ingest_document(
     company, year = parse_company_year(pdf_file)
     print(f"Ingesting {pdf_file.name} as company={company!r}, year={year!r}")
 
-    converter = PDFToMarkdownConverter()
+    with INGESTION_LOCK:
+        cached_md = Path("data/markdown") / f"{pdf_file.stem}.md"
+        if reuse_existing_markdown and cached_md.exists():
+            markdown_file = str(cached_md)
+        else:
+            converter = PDFToMarkdownConverter()
+            markdown_file = converter.convert_pdf(
+                pdf_path=pdf_path,
+                output_dir="data/markdown"
+            )
 
-    markdown_file = converter.convert_pdf(
-        pdf_path=pdf_path,
-        output_dir="data/markdown"
-    )
+        chunks = chunk_markdown(
+            markdown_file=markdown_file,
+            embeddings=embeddings
+        )
 
-    chunks = chunk_markdown(
-        markdown_file=markdown_file,
-        embeddings=embeddings
-    )
+        print(f"Generated {len(chunks)} chunks for {pdf_file.name}")
 
-    print(f"Generated {len(chunks)} chunks for {pdf_file.name}")
+        vector_store.upload_chunks(
+            chunks=chunks,
+            embeddings=embeddings,
+            company=company,
+            year=year,
+            source_file=pdf_file.name
+        )
 
-    vector_store.upload_chunks(
-        chunks=chunks,
-        embeddings=embeddings,
-        company=company,
-        year=year,
-        source_file=pdf_file.name
-    )
+        metrics = extract_financial_metrics(
+            retriever=get_retriever(vector_store, embeddings=embeddings),
+            company=company,
+            year=int(year) if year.isdigit() else None
+        )
 
-    metrics = extract_financial_metrics(
-        retriever=get_retriever(vector_store, embeddings=embeddings),
-        company=company,
-        year=int(year) if year.isdigit() else None
-    )
+        if metrics:
+            save_metrics(company=company, year=int(year) if str(year).isdigit() else "", metrics=metrics)
 
-    if metrics:
-        save_metrics(company=company, year=int(year) if str(year).isdigit() else "", metrics=metrics)
-
-    upsert_tracked_file(
-        file_name=pdf_file.name,
-        sha256=file_sha256(pdf_file),
-        chunks_count=len(chunks),
-    )
+        upsert_tracked_file(
+            file_name=pdf_file.name,
+            sha256=file_sha256(pdf_file),
+            chunks_count=len(chunks),
+        )
+        gc.collect()
 
 
 def ingest_directory(
     input_dir: str,
     only_changed: bool = False,
     inter_file_delay: float = 0.0,
+    reuse_existing_markdown: bool = False,
 ) -> list[str]:
     """Ingest all PDFs (or only new/modified PDFs when only_changed=True) from a directory."""
     embeddings = get_embeddings()
@@ -118,7 +129,8 @@ def ingest_directory(
         ingest_document(
             pdf_path=str(pdf_file),
             embeddings=embeddings,
-            vector_store=vector_store
+            vector_store=vector_store,
+            reuse_existing_markdown=reuse_existing_markdown,
         )
         processed.append(pdf_file.name)
 

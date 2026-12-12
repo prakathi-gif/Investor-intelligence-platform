@@ -629,7 +629,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 progressContainer.style.display = 'none';
                 try {
                     const res = JSON.parse(xhr.responseText);
-                    showToast('Ingestion Failed', res.message || 'Error processing report.', 'error');
+                    showToast('Ingestion Failed', res.message || res.detail || 'Error processing report.', 'error');
                 } catch(e) {
                     showToast('Ingestion Failed', 'Internal server error occurred.', 'error');
                 }

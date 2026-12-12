@@ -57,7 +57,12 @@ def _background_seed_if_empty() -> None:
 
         from ingestion.ingest_documents import ingest_directory
         print("Starting background initial ingestion of data/raw_pdfs...")
-        ingest_directory(str(raw_dir), only_changed=True, inter_file_delay=25.0)
+        ingest_directory(
+            str(raw_dir),
+            only_changed=True,
+            inter_file_delay=25.0,
+            reuse_existing_markdown=True,
+        )
         print("Background initial ingestion complete.")
     except Exception as exc:
         print(f"Warning: Background auto-ingest failed: {exc}")
