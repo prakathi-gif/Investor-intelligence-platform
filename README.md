@@ -45,105 +45,53 @@ Live RAG evaluation (`python -m rag.evaluate --live` with Ollama `nomic-embed-te
 
 ---
 
-## Prerequisites
-
-* Python 3.12+
-* [Ollama](https://ollama.com) installed locally (for local 768-dim embeddings)
-* A free [Groq API key](https://console.groq.com/keys) (no credit card required)
-
----
-
 ## Local Setup & Run
 
-### 1. Pull the Local Embedding Model
-```bash
-ollama pull nomic-embed-text
-```
+**Prerequisites:** Python 3.12+, [Ollama](https://ollama.com), and a free [Groq API key](https://console.groq.com/keys).
 
-### 2. Create & Activate Virtual Environment
 ```bat
+:: 1. Pull embedding model & set up Python environment
+ollama pull nomic-embed-text
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-```
 
-### 3. Configure Environment Variables
-Copy `.env.example` to `.env` and add your `GROQ_API_KEY`:
-```bat
+:: 2. Configure .env (add your GROQ_API_KEY)
 copy .env.example .env
-```
 
-### 4. Ingest PDF Reports
-Place PDFs named like `2024_Apple.pdf` in `data/raw_pdfs/` and run:
-```bat
+:: 3. Ingest PDFs (use --sync to process only new/changed files)
 python -m ingestion.ingest_documents
-```
-To ingest **only new or modified PDFs** (tracked by SHA-256 hash):
-```bat
-python -m ingestion.ingest_documents --sync
-```
 
-### 5. Start the Application
-```bat
+:: 4. Start the app -> open http://localhost:8000
 python app.py
 ```
-Open **`http://localhost:8000`** in your browser.
 
-### 6. Evaluate RAG Quality & API Endpoints
-Run offline retrieval evaluation (Context Precision & Context Recall):
+**Evaluate RAG quality:**
 ```bat
-python -m rag.evaluate
-```
-Run full retrieval + live generation evaluation (adds Faithfulness & Answer Relevancy):
-```bat
-python -m rag.evaluate --live
+python -m rag.evaluate          :: offline retrieval metrics
+python -m rag.evaluate --live   :: retrieval + live generation metrics
 ```
 
-Key API routes:
-* `GET /` — Interactive dashboard
-* `GET /api/metrics` — Latest deduplicated KPI metrics per company/year
-* `POST /api/upload` — Upload and ingest a PDF report
-* `POST /api/chat` & `POST /api/chat/stream` — Multi-turn RAG Q&A with citations
-* `GET /api/monitoring` & `POST /api/feedback` — Telemetry summary and user feedback
-* `GET /health` — Service health, model status, and indexed vector chunk count
+**Main API routes:** `GET /` · `GET /api/metrics` · `POST /api/upload` · `POST /api/chat` · `POST /api/chat/stream` · `GET /api/monitoring` · `POST /api/feedback` · `GET /health`
 
 ---
 
 ## Deployment Options
 
-### 1. Free Cloud Deployment (Render — Direct from GitHub, No Credit Card)
-* **Live service:** https://investor-intelligence-platform.onrender.com
-1. Go to [dashboard.render.com](https://dashboard.render.com) → **New +** → **Blueprint** (uses [render.yaml](render.yaml)).
-2. Connect `https://github.com/prakathi-gif/Investor-intelligence-platform` (`main` branch).
-3. Enter your `GROQ_API_KEY` when prompted (`render.yaml` configures Python `3.12.8`, `LLM_PROVIDER=groq`, `GROQ_MODEL=openai/gpt-oss-120b`, `AUTO_INGEST_ON_EMPTY=true`, and `/health` health check).
-4. *(Optional for cloud neural embeddings on Render instead of local hash fallback:)* add `EMBEDDING_PROVIDER=gemini`, `GEMINI_API_KEY`, and `GEMINI_EMBEDDING_MODEL=gemini-embedding-001`.
-
-### 2. Local Kubernetes Deployment (Docker Desktop / Minikube)
-1. Open **Docker Desktop** and ensure **Settings → Kubernetes → Enable Kubernetes** is checked.
-2. Build the local image and deploy:
-   ```bat
-   docker build -t invint:latest .
-   kubectl create secret generic invint-secrets --from-literal=GROQ_API_KEY=your-groq-api-key --dry-run=client -o yaml | kubectl apply -f -
-   kubectl apply -f k8s/pvc.yaml
-   kubectl apply -f k8s/deployment.yaml
-   kubectl apply -f k8s/service.yaml
-   ```
-3. Forward the service port and open **`http://localhost:8080`** (or **`http://localhost:30800`** if NodePort is directly exposed):
-   ```bat
-   kubectl port-forward svc/invint 8080:8000
-   ```
-
-### 3. Docker Compose Deployment (Local)
-```bat
-docker compose up --build
-```
-Starts `ollama` + `invint` app containers on **`http://localhost:8000`**.
-
-### 4. Hugging Face Spaces (Docker SDK — Requires PRO Plan)
-[Dockerfile](Dockerfile) and [start.sh](start.sh) are pre-configured for Hugging Face Spaces (`sdk: docker`, `app_port: 7860`, automatic `ollama serve` + `nomic-embed-text` pull). Note that Hugging Face Spaces now requires a **PRO** subscription for active Docker SDK / CPU Basic Spaces.
-
-### 5. Optional Azure AKS Deployment
-Manual `workflow_dispatch` CI/CD pipeline in [.github/workflows/deploy.yaml](.github/workflows/deploy.yaml) supports optional Azure Container Registry, AKS, Azure OpenAI, Azure AI Search, and Azure PostgreSQL deployments.
+* **Render (Free Cloud — Live):** Deployed via [render.yaml](render.yaml) at https://investor-intelligence-platform.onrender.com.  
+  On [dashboard.render.com](https://dashboard.render.com), select **New + → Blueprint**, connect this repo (`main`), and add `GROQ_API_KEY`.
+* **Local Kubernetes (Docker Desktop):** Enable Kubernetes in Docker Desktop, then run:
+  ```bat
+  docker build -t invint:latest .
+  kubectl create secret generic invint-secrets --from-literal=GROQ_API_KEY=your-groq-api-key --dry-run=client -o yaml | kubectl apply -f -
+  kubectl apply -f k8s/pvc.yaml
+  kubectl apply -f k8s/deployment.yaml
+  kubectl apply -f k8s/service.yaml
+  kubectl port-forward svc/invint 8080:8000
+  ```
+  Open **`http://localhost:8080`**.
+* **Docker Compose (Local):** Run `docker compose up --build` and open **`http://localhost:8000`**.
+* **Hugging Face Spaces / Azure AKS (Optional):** [Dockerfile](Dockerfile) + [start.sh](start.sh) support HF Spaces Docker SDK (requires HF PRO plan), and [.github/workflows/deploy.yaml](.github/workflows/deploy.yaml) provides manual `workflow_dispatch` AKS deployment.
 
 ---
 
