@@ -9,30 +9,51 @@ app_port: 7860
 
 # AI-Powered Investor Intelligence Platform
 
-An end-to-end RAG (Retrieval-Augmented Generation) platform for financial report analysis, automated KPI extraction, and conversational document Q&A with source citations — configured to run **100% free with no credit card required** using **Ollama** + **Groq** + **SQLite** (with optional Azure cloud support).
+An end-to-end RAG (Retrieval-Augmented Generation) platform for financial report analysis, automated KPI extraction, and conversational document Q&A with page-level source citations — built to run **100% free with no credit card required** using **Ollama** + **Groq** + **SQLite** (with Render cloud deployment and optional Azure support).
+
+* **Live Deployment (Render):** https://investor-intelligence-platform.onrender.com *(Free tier may take ~30–50s to wake from idle)*
 
 ---
 
 ## Key Features
 
-* **PDF Ingestion & Smart Chunking:** Converts 10-K/annual report PDFs to Markdown (`PyMuPDF4LLM`) and splits them semantically (`SemanticChunker` + `RecursiveCharacterTextSplitter`, ≤ 1,800 chars/chunk).
-* **Local Neural Embeddings:** Uses **Ollama (`nomic-embed-text`, 768-dim)** locally for paragraph-level semantic understanding with zero API rate limits.
-* **Indexed Vector Database:** `SQLiteVectorStore` (`data/vector_index.db`) stores float32 vector BLOBs with indexed `(company, year)` metadata and vectorized cosine + stopword-filtered keyword hybrid search.
-* **Structured KPI Extraction:** Multi-pass RAG extraction via **Groq (`openai/gpt-oss-120b`)** + Pydantic schemas populates 6 core metrics (`Revenue`, `Net Income`, `Operating Income`, `Operating Cash Flow`, `Total Assets`, `Total Liabilities`), `Top Risk Factors`, and `Top Growth Drivers` formatted uniformly in `$#,###M`.
-* **Conversational AI Analyst:** Multi-turn chat memory (`history`) with expandable **source citations** showing the exact PDF filename and retrieved excerpt.
-* **Interactive Dashboard:** FastAPI + Jinja2 UI (`http://localhost:8000`) with drag-and-drop PDF upload, KPI comparison cards, company deep-dive inspector, and collapsible right-side chat panel.
+* **PDF Ingestion & Smart Chunking:** Converts 10-K/annual report PDFs to Markdown with `<!-- page: N -->` markers (`PyMuPDF4LLM`) and splits them semantically (`SemanticChunker` + `RecursiveCharacterTextSplitter`, capped at `1,800` chars/chunk with `200`-char overlap). Supports incremental SHA-256 sync (`--sync`).
+* **Multi-Provider Embeddings:** Uses **Ollama (`nomic-embed-text`, 768-dim)** locally for paragraph-level semantic understanding with zero API rate limits, with automatic fallbacks to Gemini (`gemini-embedding-001`), Azure OpenAI, or offline `LocalHashEmbeddings`.
+* **Indexed Hybrid Vector Search & Stage-2 Reranking:** `SQLiteVectorStore` (`data/vector_index.db`) stores float32 vector BLOBs with indexed `(LOWER(company), year)` metadata and vectorized cosine + company-aware stopword-filtered keyword search. `rerank_documents()` (`rag/reranker.py`) applies term proximity, bigram overlap, numeric matching, and financial table alignment before `optimize_context()` deduplicates and prunes context to fit token budgets.
+* **Multi-Pass Structured KPI Extraction:** `rag/kpi_extractor_rag.py` uses **Groq (`openai/gpt-oss-120b`)** + Pydantic schemas to populate 6 core metrics (`Revenue`, `Net Income`, `Operating Income`, `Operating Cash Flow`, `Total Assets`, `Total Liabilities`), `Top Risk Factors`, and `Top Growth Drivers` formatted uniformly in `$#,###M`.
+* **Grounded Conversational AI Analyst:** Multi-turn chat memory (last 6 turns) via `/api/chat` and `/api/chat/stream` with numeric/factual groundedness validation (`rag/validator.py`) and expandable **source citations** showing PDF filename, page number, and retrieved excerpt.
+* **Interactive Dashboard & Telemetry:** FastAPI + Jinja2 UI (`http://localhost:8000`) with drag-and-drop PDF upload, KPI comparison cards, company deep-dive inspector, collapsible chat panel, query latency/groundedness monitoring, and thumbs up/down feedback.
+
+---
+
+## Bundled Dataset & Evaluated RAG Quality
+
+Pre-loaded FY 2024 reports in `data/raw_pdfs/` (and `data/markdown/`):
+* `2024_Apple.pdf`
+* `2024_Google.pdf`
+* `2024_Microsoft.pdf`
+* `2024_Tesla.pdf`
+
+Live RAG evaluation (`python -m rag.evaluate --live` with Ollama `nomic-embed-text` + Groq `openai/gpt-oss-120b` across **8 benchmark cases** covering Apple, Microsoft, Tesla, and Google):
+
+| Metric | Score |
+| :--- | :--- |
+| **Context Recall** | `1.000` |
+| **Context Precision** | `0.396` |
+| **Faithfulness (Groundedness)** | `0.902` |
+| **Answer Relevancy** | `0.923` |
 
 ---
 
 ## Prerequisites
 
 * Python 3.12+
-* [Ollama](https://ollama.com) installed locally
+* [Ollama](https://ollama.com) installed locally (for local 768-dim embeddings)
 * A free [Groq API key](https://console.groq.com/keys) (no credit card required)
 
 ---
 
-## Setup & Run
+## Local Setup & Run
 
 ### 1. Pull the Local Embedding Model
 ```bash
@@ -68,7 +89,7 @@ python app.py
 ```
 Open **`http://localhost:8000`** in your browser.
 
-### 6. Evaluate RAG Quality & Monitor
+### 6. Evaluate RAG Quality & API Endpoints
 Run offline retrieval evaluation (Context Precision & Context Recall):
 ```bat
 python -m rag.evaluate
@@ -77,34 +98,27 @@ Run full retrieval + live generation evaluation (adds Faithfulness & Answer Rele
 ```bat
 python -m rag.evaluate --live
 ```
-Monitoring & health endpoints: `GET /health`, `GET /api/monitoring`, `POST /api/feedback`, `POST /api/chat/stream`.
 
-### 7. Docker Compose Deployment (Local)
-```bash
-docker compose up --build
-```
+Key API routes:
+* `GET /` — Interactive dashboard
+* `GET /api/metrics` — Latest deduplicated KPI metrics per company/year
+* `POST /api/upload` — Upload and ingest a PDF report
+* `POST /api/chat` & `POST /api/chat/stream` — Multi-turn RAG Q&A with citations
+* `GET /api/monitoring` & `POST /api/feedback` — Telemetry summary and user feedback
+* `GET /health` — Service health, model status, and indexed vector chunk count
 
-### 8. Free Cloud Deployment (Render — Direct from GitHub, No Credit Card)
-1. Go to [dashboard.render.com](https://dashboard.render.com) → **New +** → **Web Service** (or **Blueprint** using `render.yaml`).
+---
+
+## Deployment Options
+
+### 1. Free Cloud Deployment (Render — Direct from GitHub, No Credit Card)
+* **Live service:** https://investor-intelligence-platform.onrender.com
+1. Go to [dashboard.render.com](https://dashboard.render.com) → **New +** → **Blueprint** (uses [render.yaml](render.yaml)).
 2. Connect `https://github.com/prakathi-gif/Investor-intelligence-platform` (`main` branch).
-3. Settings:
-   - **Runtime:** `Python 3`
-   - **Build Command:** `pip install -r requirements.txt`
-   - **Start Command:** `uvicorn app:app --host 0.0.0.0 --port $PORT`
-   - **Instance Type:** **Free** (512 MB RAM, no card)
-4. Under **Environment Variables**, add:
-   - `GROQ_API_KEY` = your Groq API key (`gsk_...`)
-   - `LLM_PROVIDER` = `groq`
-   - `GROQ_MODEL` = `openai/gpt-oss-120b`
-   - `AUTO_INGEST_ON_EMPTY` = `true`
-   - *(Optional for cloud neural embeddings on Render:)* `EMBEDDING_PROVIDER` = `gemini`, `GEMINI_API_KEY` = your AI Studio key, `GEMINI_EMBEDDING_MODEL` = `gemini-embedding-001`
+3. Enter your `GROQ_API_KEY` when prompted (`render.yaml` configures Python `3.12.8`, `LLM_PROVIDER=groq`, `GROQ_MODEL=openai/gpt-oss-120b`, `AUTO_INGEST_ON_EMPTY=true`, and `/health` health check).
+4. *(Optional for cloud neural embeddings on Render instead of local hash fallback:)* add `EMBEDDING_PROVIDER=gemini`, `GEMINI_API_KEY`, and `GEMINI_EMBEDDING_MODEL=gemini-embedding-001`.
 
-### 9. Free Cloud Deployment (Hugging Face Spaces — Keeps Ollama, 16 GB RAM)
-1. Create a new **Docker** Space on [huggingface.co/new-space](https://huggingface.co/new-space) (free CPU basic: 2 vCPU, 16 GB RAM).
-2. Add your `GROQ_API_KEY` under **Settings → Variables and secrets → New secret**.
-3. Push this repository to the Space's Git remote (or connect/mirror it). The container automatically starts **Ollama (`nomic-embed-text`)**, runs **FastAPI** on port `7860`, and ingests the sample PDFs in the background.
-
-### 10. Local Kubernetes Deployment (Docker Desktop / Minikube)
+### 2. Local Kubernetes Deployment (Docker Desktop / Minikube)
 1. Open **Docker Desktop** and ensure **Settings → Kubernetes → Enable Kubernetes** is checked.
 2. Build the local image and deploy:
    ```bat
@@ -114,7 +128,22 @@ docker compose up --build
    kubectl apply -f k8s/deployment.yaml
    kubectl apply -f k8s/service.yaml
    ```
-3. Open **`http://localhost:30800`** (or run `kubectl port-forward svc/invint 8080:8000` and open `http://localhost:8080`).
+3. Forward the service port and open **`http://localhost:8080`** (or **`http://localhost:30800`** if NodePort is directly exposed):
+   ```bat
+   kubectl port-forward svc/invint 8080:8000
+   ```
+
+### 3. Docker Compose Deployment (Local)
+```bat
+docker compose up --build
+```
+Starts `ollama` + `invint` app containers on **`http://localhost:8000`**.
+
+### 4. Hugging Face Spaces (Docker SDK — Requires PRO Plan)
+[Dockerfile](Dockerfile) and [start.sh](start.sh) are pre-configured for Hugging Face Spaces (`sdk: docker`, `app_port: 7860`, automatic `ollama serve` + `nomic-embed-text` pull). Note that Hugging Face Spaces now requires a **PRO** subscription for active Docker SDK / CPU Basic Spaces.
+
+### 5. Optional Azure AKS Deployment
+Manual `workflow_dispatch` CI/CD pipeline in [.github/workflows/deploy.yaml](.github/workflows/deploy.yaml) supports optional Azure Container Registry, AKS, Azure OpenAI, Azure AI Search, and Azure PostgreSQL deployments.
 
 ---
 
@@ -122,14 +151,14 @@ docker compose up --build
 
 * **Backend & UI:** FastAPI, Uvicorn, Jinja2, HTML/CSS/JS
 * **Document Processing:** PyMuPDF4LLM, LangChain `SemanticChunker` & `RecursiveCharacterTextSplitter`
-* **Embeddings:** Ollama (`nomic-embed-text`) via OpenAI-compatible API
-* **LLM Inference:** Groq (`openai/gpt-oss-120b`) via OpenAI SDK (Gemini, Ollama, and Azure OpenAI also supported)
-* **Storage:** SQLite (`data/investor_intelligence.db` for KPIs via SQLAlchemy; `data/vector_index.db` for indexed vectors)
-* **Optional Cloud Deployment:** Docker, Azure Kubernetes Service (`k8s/`), Azure AI Search, Azure PostgreSQL
+* **Embeddings:** Ollama (`nomic-embed-text`) via OpenAI-compatible API (with Gemini, Azure OpenAI, and `LocalHashEmbeddings` fallbacks)
+* **LLM Inference:** Groq (`openai/gpt-oss-120b`) via OpenAI SDK (with Gemini, Ollama, and Azure OpenAI support)
+* **Storage:** SQLite (`data/investor_intelligence.db` via SQLAlchemy for KPIs & monitoring; `data/vector_index.db` for float32 vector BLOBs)
+* **CI/CD & Hosting:** GitHub Actions (`.github/workflows/ci.yml`), Render (`render.yaml`), Docker Compose, Kubernetes (`k8s/`)
 
 ---
 
 ## Security Notes
 
-* Never commit `.env` or live API keys to source control (`.env` and `*.db` are ignored in `.gitignore`).
+* Never commit `.env` or live API keys to source control (`.env`, `*.db`, and `data/eval_report.json` are ignored in `.gitignore`).
 * Use `.env.example` as a safe template when sharing the repository.
