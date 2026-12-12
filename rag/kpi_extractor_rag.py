@@ -117,7 +117,7 @@ def _collect_context(
             year=year,
             top_k=max(top_k * 2, 6),
         )
-        reranked = rerank_documents(query, docs, top_n=top_k)
+        reranked = rerank_documents(query, docs, top_n=top_k, company=company)
         for doc in reranked:
             text = (doc.page_content or "").strip()
             if not text or text in seen_text:

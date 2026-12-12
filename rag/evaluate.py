@@ -50,6 +50,18 @@ BENCHMARK_SET = [
         "question": "What were Tesla's total assets and total liabilities at December 31, 2024?",
         "expected_terms": ["122,070", "48,390"],
     },
+    {
+        "company": "Google",
+        "year": 2024,
+        "question": "What were Alphabet (Google)'s total revenues and net income in FY 2024?",
+        "expected_terms": ["350,018", "100,118"],
+    },
+    {
+        "company": "Google",
+        "year": 2024,
+        "question": "What were Alphabet (Google)'s total assets and total liabilities as of December 31, 2024?",
+        "expected_terms": ["450,256", "125,172"],
+    },
 ]
 
 
@@ -84,7 +96,7 @@ def run_evaluation(live_generation: bool = False) -> dict:
         if not candidates:
             continue
 
-        reranked = rerank_documents(case["question"], candidates, top_n=6)
+        reranked = rerank_documents(case["question"], candidates, top_n=6, company=case["company"])
         terms = [t.lower() for t in case["expected_terms"]]
 
         relevant_chunks = sum(

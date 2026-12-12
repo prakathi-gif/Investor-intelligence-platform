@@ -80,17 +80,39 @@ AI-Powered Investor Intelligence Platform (RAG Project)
   * Added expandable source citations (PDF filename, company/year, retrieved excerpt) under bot replies and multi-turn chat memory (last 6 turns + Clear button), plus stopword filtering in hybrid search so follow-up questions retrieve exact financial statement tables reliably.
 
 
-8. FINAL WORKING ARCHITECTURE
+8. RETRIEVAL PRECISION, EVALUATION & REPOSITORY HYGIENE IMPROVEMENTS
 --------------------------------------------------------------------------------
-- PDF Parsing: pymupdf4llm (PDF -> Markdown)
+- Difficulty faced (Table vs. Footnote Ranking & Incomplete Benchmark Coverage):
+  * In early evaluation runs (`data/eval_report.json`), Tesla's Consolidated Balance Sheet query scored 0.0 precision/recall when run without live Ollama embeddings, and even with Ollama active, footnote chunks (e.g., VIE or deferred tax notes repeating the company name and date) outranked primary Consolidated Balance Sheet tables (`idx=273` for Tesla, `idx=160` for Microsoft) because markdown table chunks often omit the company name.
+  * `rag/evaluate.py` only benchmarked 6 cases (Apple, Microsoft, Tesla) and omitted Google (`2024_Google.pdf`), and `data/eval_report.json` did not include live generation metrics (`--live`).
+- Fix / Switch:
+  * Updated `SQLiteVectorStore.search()` (`vectorstore/sqlite_store.py`) to exclude already-filtered company-name tokens from Stage-1 keyword overlap scoring so table chunks without repeated company names are not penalized against prose footnotes.
+  * Enhanced `rerank_documents()` (`rag/reranker.py`) with optional `company` filtering and `_table_metric_score()`, increasing bigram weight (`0.20`) and boosting Markdown financial tables containing exact multi-word query metrics (e.g., `total assets`, `total liabilities`, `operating income`).
+  * Added 2 Google FY 2024 benchmark cases to `BENCHMARK_SET` in `rag/evaluate.py` and executed `python -m rag.evaluate --live` with Ollama (`nomic-embed-text`) + Groq (`openai/gpt-oss-120b`).
+- Verified Benchmark Results (`data/eval_report.json`, 8 cases across Apple, Microsoft, Tesla, Google):
+  * `avg_context_recall`: 1.0 (up from 0.833; Tesla balance sheet recall improved from 0.0 to 1.0)
+  * `avg_context_precision`: 0.396 (Microsoft revenue precision improved from 0.333 to 0.667; Tesla revenue from 0.333 to 0.500)
+  * `avg_faithfulness`: 0.902
+  * `avg_answer_relevancy`: 0.923
+- Documentation & Codebase Cleanup:
+  * Removed duplicated deployment sections (sections 8-10) in `README.md`.
+  * Updated `project_journey.md` from outdated Azure "Pending" statuses to accurately reflect all 13 completed phases and current local/cloud architecture.
+  * Cleaned up stray UI HTML text from the `__main__` sample dict in `database/save_metrics.py`.
+
+
+9. FINAL WORKING ARCHITECTURE
+--------------------------------------------------------------------------------
+- PDF Parsing: pymupdf4llm (PDF -> Markdown with page markers)
 - Chunking: LangChain SemanticChunker + RecursiveCharacterTextSplitter (<= 1,800 chars/chunk)
-- Embeddings: Ollama (nomic-embed-text, 768 dims) locally via OpenAI-compatible API
-- Vector Store: Indexed SQLiteVectorStore (data/vector_index.db) with float32 BLOBs + vectorized hybrid search
-- LLM (Chat & KPI Extraction): Groq (openai/gpt-oss-120b) via OpenAI SDK (with Gemini/Ollama fallback)
-- Database: SQLite (data/investor_intelligence.db) via SQLAlchemy
-- Web App & UI: FastAPI + Jinja2 + Vanilla HTML/CSS/JS (with Source Citations & Multi-Turn Memory)
+- Embeddings: Ollama (nomic-embed-text, 768 dims) locally via OpenAI-compatible API (with Gemini/Azure/hash fallbacks)
+- Vector Store: Indexed SQLiteVectorStore (data/vector_index.db) with float32 BLOBs + vectorized hybrid search + Stage-2 table-aware reranker
+- LLM (Chat & KPI Extraction): Groq (openai/gpt-oss-120b) via OpenAI SDK (with Gemini/Ollama/Azure fallback)
+- Database: SQLite (data/investor_intelligence.db) via SQLAlchemy (KPIs, file hashes, query telemetry, user feedback)
+- Web App & UI: FastAPI + Jinja2 + Vanilla HTML/CSS/JS (with Streaming Chat, Source Page Citations & Multi-Turn Memory)
+- Evaluation & CI: `rag/evaluate.py` (offline + `--live`) & `.github/workflows/ci.yml`
+- Deployment Targets: Docker Compose, Render (`render.yaml`), Hugging Face Spaces (`Dockerfile` + `start.sh`), Local Kubernetes (`k8s/`), and optional AKS (`.github/workflows/deploy.yaml`)
 
 
-9. 60-SECOND INTERVIEW SUMMARY
+10. 60-SECOND INTERVIEW SUMMARY
 --------------------------------------------------------------------------------
 "Initially, the architecture targeted Azure OpenAI, Azure AI Search, and Azure PostgreSQL, but Azure required credit card verification, so I redesigned the platform around OpenAI-compatible local and free-tier services. For storage, I used SQLite for KPIs and upgraded from a JSON file to an indexed SQLite float32 vector store (vector_index.db) with vectorized hybrid search. For embeddings, simple keyword hashing couldn't capture financial synonyms, and cloud embedding APIs had tight token-per-minute limits when running SemanticChunker across 100+ page 10-K reports, so I switched to Ollama (nomic-embed-text) locally for unlimited paragraph-level semantic embeddings. For LLM inference, I integrated Groq (openai/gpt-oss-120b after migrating off the retired llama-3.3-70b-versatile). During testing, I hit Groq's 8,000 TPM limit due to oversized semantic chunks and saw footnote tables confuse balance-sheet extraction, so I added a 1,800-character chunk cap, split RAG extraction into separate statement passes, and added multi-turn chat memory with verifiable PDF source citations—resulting in a complete, zero-cost RAG platform."

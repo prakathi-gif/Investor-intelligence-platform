@@ -1,11 +1,16 @@
 import re
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
+_NUMERIC_TOKEN_RE = re.compile(r"\$?\d[\d,]{2,}")
 _STOPWORDS = frozenset({
     "a", "an", "and", "are", "as", "at", "be", "by", "did", "do", "does",
     "for", "from", "had", "has", "have", "how", "in", "is", "it", "its",
     "of", "on", "or", "that", "the", "their", "they", "this", "to", "was",
     "were", "what", "when", "where", "which", "who", "why", "will", "with",
+})
+_FINANCIAL_QUERY_TERMS = frozenset({
+    "revenue", "revenues", "sales", "income", "assets", "liabilities", "equity",
+    "cash", "flow", "flows", "operating", "margin", "debt", "earnings",
 })
 
 
@@ -18,6 +23,25 @@ def _terms(text: str) -> list[str]:
 
 def _bigrams(tokens: list[str]) -> set[tuple[str, str]]:
     return {(tokens[i], tokens[i + 1]) for i in range(len(tokens) - 1)}
+
+
+def _table_metric_score(
+    text: str,
+    q_bigrams: set[tuple[str, str]],
+    d_bigrams: set[tuple[str, str]],
+    is_financial_query: bool,
+) -> float:
+    """Reward Markdown financial tables that contain exact multi-word query metrics."""
+    if not is_financial_query:
+        return 0.0
+    pipe_count = text.count("|")
+    has_numbers = bool(_NUMERIC_TOKEN_RE.search(text))
+    if pipe_count < 6 or not has_numbers:
+        return 0.0
+    if q_bigrams and (q_bigrams & d_bigrams):
+        matched_ratio = len(q_bigrams & d_bigrams) / len(q_bigrams)
+        return min(1.0, 0.6 + 0.4 * matched_ratio)
+    return 0.25
 
 
 def _proximity_score(query_terms: list[str], doc_tokens: list[str]) -> float:
@@ -52,20 +76,32 @@ def _proximity_score(query_terms: list[str], doc_tokens: list[str]) -> float:
     return 0.6 * coverage + 0.4 * tightness
 
 
-def rerank_documents(query: str, docs: list, top_n: int = 8) -> list:
+def rerank_documents(
+    query: str,
+    docs: list,
+    top_n: int = 8,
+    company: str | None = None,
+) -> list:
     """
     Stage-2 cross-signal reranker over initial retrieval candidates.
 
-    Combines normalized Stage-1 score with bigram overlap, exact phrase match,
-    and term proximity density.
+    Combines normalized Stage-1 score with bigram overlap, financial table
+    metric alignment, exact phrase match, and term proximity density.
     """
     if not docs:
         return []
 
     q_terms = _terms(query)
+    if company and company.strip():
+        company_terms = set(_terms(company))
+        filtered_q = [t for t in q_terms if t not in company_terms]
+        if filtered_q:
+            q_terms = filtered_q
+
     q_bigrams = _bigrams(q_terms)
     q_phrase = " ".join(q_terms)
     q_numbers = {t for t in q_terms if t.isdigit() and len(t) >= 3}
+    is_financial_query = bool(set(q_terms) & _FINANCIAL_QUERY_TERMS)
 
     raw_scores = [
         float((getattr(d, "metadata", None) or {}).get("score") or 0.0)
@@ -94,13 +130,15 @@ def rerank_documents(query: str, docs: list, top_n: int = 8) -> list:
             if q_numbers
             else 0.0
         )
+        table_bonus = _table_metric_score(text, q_bigrams, d_bigrams, is_financial_query)
 
         final_score = (
-            0.45 * base_norm
-            + 0.25 * prox
-            + 0.10 * bigram_overlap
+            0.35 * base_norm
+            + 0.20 * prox
+            + 0.20 * bigram_overlap
             + 0.05 * phrase_bonus
-            + 0.15 * num_bonus
+            + 0.10 * num_bonus
+            + 0.10 * table_bonus
         )
 
         meta = dict(getattr(doc, "metadata", None) or {})

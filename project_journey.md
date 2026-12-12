@@ -1,6 +1,6 @@
 # AI-Powered Investor Intelligence Platform
 
-> End-to-end Financial Document Intelligence Platform using Azure OpenAI, Azure AI Search, Azure SQL, FastAPI, React and AKS.
+> End-to-end Financial Document Intelligence Platform built with FastAPI, Jinja2, Ollama/Groq (with optional Azure OpenAI, Azure AI Search, and Azure PostgreSQL), SQLite vector & KPI storage, Docker, and Kubernetes.
 
 ---
 
@@ -8,11 +8,11 @@
 
 Build an enterprise-grade application capable of:
 
-* Processing financial reports
-* Extracting key financial insights
-* Generating analytics dashboards
-* Supporting RAG-based financial research
-* Deploying to Azure Kubernetes Service (AKS)
+* Processing financial reports (10-K / annual report PDFs)
+* Extracting key financial insights and structured KPIs
+* Generating analytics dashboards and company comparisons
+* Supporting grounded RAG-based financial research with page-level citations
+* Deploying via Docker Compose, Render, Hugging Face Spaces, and Kubernetes (local K8s / optional AKS)
 
 ---
 
@@ -23,10 +23,10 @@ Status: Completed
 Activities:
 
 * Selected Financial Statement Analysis as the use case.
-* Chose annual reports as the primary data source.
-* Selected Tesla, Apple and Microsoft annual reports.
+* Chose annual reports (10-K / summaries) as the primary data source.
+* Selected Apple, Microsoft, Tesla, and Google (Alphabet) 2024 reports.
 * Defined RAG + Dashboard architecture approach.
-* Decided to build an Investor Intelligence Platform instead of a chatbot.
+* Decided to build an Investor Intelligence Platform instead of a standalone chatbot.
 
 ---
 
@@ -36,14 +36,13 @@ Status: Completed
 
 Activities:
 
-* Downloaded annual reports.
-* Stored PDF files under:
+* Collected annual reports and stored PDF files under:
 
 ```text
 data/raw_pdfs/
 ```
 
-* Selected publicly available investor reports.
+* Included `2024_Apple.pdf`, `2024_Google.pdf`, `2024_Microsoft.pdf`, and `2024_Tesla.pdf`.
 
 ---
 
@@ -59,7 +58,7 @@ ingestion/pdf_to_markdown.py
 
 Objective:
 
-Convert annual report PDFs into markdown format suitable for downstream LLM processing.
+Convert annual report PDFs into markdown format with `<!-- page: N -->` markers for downstream chunking and citation tracking.
 
 Library:
 
@@ -75,248 +74,199 @@ data/markdown/
 
 ---
 
-## Phase 4: Semantic Chunking
+## Phase 4: Size-Bounded Semantic Chunking
 
-Status: In Progress
+Status: Completed
 
 Module:
 
 ```text
-chunking/semantic_chunker.py
+ingestion/semantic_chunker.py
 ```
 
 Objective:
 
-Generate semantically meaningful chunks from markdown documents.
+Generate semantically meaningful, page-tagged chunks capped at `MAX_CHUNK_CHARS = 1800` (`CHUNK_OVERLAP_CHARS = 200`) to prevent oversized financial tables from exceeding LLM token budgets.
 
-Library:
-
-```text
-LangChain SemanticChunker
-```
-
-Embedding Model:
+Libraries:
 
 ```text
-Azure OpenAI Embeddings
-```
-
-Output:
-
-```text
-Document Chunks
+LangChain SemanticChunker + RecursiveCharacterTextSplitter
 ```
 
 ---
 
-## Phase 5: Azure OpenAI Integration
+## Phase 5: Multi-Provider LLM & Embedding Integration
 
-Status: Pending
+Status: Completed
 
-Module:
+Modules:
 
 ```text
 llm/azure_openai.py
+vectorstore/__init__.py
 ```
 
 Objective:
 
-Centralize Azure OpenAI configuration and model initialization.
+Centralize LLM and embedding initialization with zero-cost local/free-tier defaults and optional Azure support.
 
 Deliverables:
 
-* Embedding Model Configuration
-* GPT Model Configuration
-* Azure OpenAI Client
+* Local embeddings via Ollama (`nomic-embed-text`, 768-dim) with Gemini (`gemini-embedding-001`), Azure OpenAI, and local hash fallbacks
+* Chat & structured KPI extraction via Groq (`openai/gpt-oss-120b`) with Gemini, Ollama, and Azure OpenAI support
+* Rate-limit retry backoff and resilient JSON fallback parsing
 
 ---
 
-## Phase 6: Azure AI Search Integration
+## Phase 6: Indexed Vector Store & Hybrid Retrieval
 
-Status: Pending
+Status: Completed
+
+Modules:
+
+```text
+vectorstore/sqlite_store.py
+rag/reranker.py
+rag/context_optimizer.py
+```
+
+Objective:
+
+Store document chunks and float32 vector BLOBs for fast hybrid cosine + stopword-filtered keyword search, Stage-2 reranking, and token-budgeted context optimization.
+
+Deliverables:
+
+* `SQLiteVectorStore` (`data/vector_index.db`) with indexed `(LOWER(company), year)` metadata and optional `AzureAISearchVectorStore`
+* Stage-2 reranker (`rerank_documents`) with proximity, bigram overlap, numeric matching, and financial table alignment
+* Context deduplication and line-level pruning (`optimize_context`)
+
+---
+
+## Phase 7: Multi-Pass KPI Extraction
+
+Status: Completed
 
 Module:
 
 ```text
-vectorstore/azure_ai_search.py
+rag/kpi_extractor_rag.py
 ```
 
 Objective:
 
-Store document chunks and embeddings for retrieval.
-
-Deliverables:
-
-* Create Index
-* Upload Chunks
-* Vector Search
-* Metadata Filtering
-
----
-
-## Phase 7: KPI Extraction
-
-Status: Pending
-
-Module:
-
-```text
-extraction/kpi_extractor.py
-```
-
-Objective:
-
-Extract financial KPIs using Retrieval-Augmented Generation (RAG).
+Extract financial KPIs using multi-pass Retrieval-Augmented Generation (RAG) and Pydantic schemas.
 
 KPIs:
 
-* Revenue
-* Net Income
-* Cash Flow
-* Debt
-* Operating Margin
-
-Output:
-
-```text
-Structured Financial Metrics
-```
+* Revenue, Net Income, Operating Income, Operating Cash Flow
+* Total Assets, Total Liabilities
+* Top Risk Factors & Top Growth Drivers
 
 ---
 
-## Phase 8: Azure SQL Integration
+## Phase 8: Relational Metrics & Monitoring Storage
 
-Status: Pending
+Status: Completed
 
-Module:
+Modules:
 
 ```text
-database/azure_sql.py
+database/postgres_sql.py
+database/save_metrics.py
+database/metrics.py
+database/monitoring.py
 ```
 
 Objective:
 
-Store extracted KPI data for dashboard consumption.
-
-Output:
-
-```text
-Financial Metrics Database
-```
+Store extracted KPIs, file ingestion SHA-256 hashes, query telemetry, and user feedback in SQLite (`data/investor_intelligence.db`) via SQLAlchemy (with optional Azure PostgreSQL).
 
 ---
 
-## Phase 9: FastAPI Backend
+## Phase 9: FastAPI Backend & Streaming APIs
 
-Status: Pending
+Status: Completed
 
-Objective:
+Modules:
 
-Expose APIs for application functionality.
+```text
+app.py
+routes/dashboard.py
+routes/ingestion.py
+routes/chat.py
+routes/monitoring.py
+routes/health.py
+```
 
 Endpoints:
 
-* Upload Documents
-* Dashboard Data
-* Company Comparison
-* AI Research
+* `GET /` & `GET /metrics` — Dashboard & deduplicated company KPI metrics
+* `POST /api/ingest` — Upload and incrementally ingest PDF reports
+* `POST /api/chat` & `POST /api/chat/stream` — Multi-turn RAG Q&A with answer validation and source citations
+* `GET /api/monitoring` & `POST /api/feedback` — Latency, groundedness, and user feedback tracking
+* `GET /health` — Readiness/liveness health probe
 
 ---
 
-## Phase 10: React Frontend
+## Phase 10: Interactive Dashboard UI
 
-Status: Pending
+Status: Completed
 
-Pages:
-
-### Dashboard
-
-Display:
-
-* Revenue
-* Net Income
-* Cash Flow
-* Debt
-* Documents Processed
-
-### Company Comparison
-
-Display:
-
-* Company-to-Company Financial Comparisons
-* Revenue Trends
-* Profit Trends
-
-### AI Research
-
-Support financial report research through RAG.
-
-Example Questions:
-
-* Why did revenue increase?
-* What are the major risks?
-* What acquisitions were discussed?
-* Compare AI investments across companies.
-
----
-
-## Phase 11: RAG Research Pipeline
-
-Status: Pending
-
-Module:
+Templates & Assets:
 
 ```text
-rag/rag_pipeline.py
+templates/dashboard.html
+static/style.css
+```
+
+Features:
+
+* KPI overview & company-to-company comparison cards (uniformly formatted as `$#,###M`)
+* Company deep-dive inspector (Risk Factors & Growth Drivers)
+* Drag-and-drop PDF upload
+* Collapsible right-side conversational AI Analyst panel with multi-turn memory and expandable PDF/page citations
+
+---
+
+## Phase 11: RAG Evaluation & Answer Validation
+
+Status: Completed
+
+Modules:
+
+```text
+rag/validator.py
+rag/evaluate.py
+data/eval_report.json
 ```
 
 Objective:
 
-Retrieve relevant chunks and generate grounded financial insights.
-
-Components:
-
-* Retriever
-* Prompt Builder
-* GPT Response Generator
+Verify numerical/factual grounding (`validate_answer`) and benchmark retrieval + live generation quality across Apple, Microsoft, Tesla, and Google (`Context Precision`, `Context Recall`, `Faithfulness`, and `Answer Relevancy`).
 
 ---
 
-## Phase 12: Containerization
+## Phase 12: Containerization & CI/CD
 
-Status: Pending
+Status: Completed
 
 Deliverables:
 
-* Backend Docker Image
-* Frontend Docker Image
-* Docker Compose Configuration
+* `Dockerfile` & `start.sh` (starts Ollama + FastAPI, supports port `7860` / `8000`)
+* `docker-compose.yml` (multi-container Ollama + FastAPI setup)
+* `render.yaml` (Render Blueprint deployment)
+* `.github/workflows/ci.yml` (automated Python verification checks on push/PR)
 
 ---
 
-## Phase 13: AKS Deployment
+## Phase 13: Kubernetes Deployment Manifests
 
-Status: Pending
+Status: Completed (Ready for Cluster Apply)
 
 Deliverables:
 
-* Kubernetes Deployment
-* Services
-* Ingress
-* Production Validation
-
----
-
-## Final Deliverable
-
-AI-Powered Investor Intelligence Platform
-
-Capabilities:
-
-* Financial Report Processing
-* Semantic Search
-* KPI Extraction
-* Dashboard Analytics
-* Company Comparison
-* RAG-Based Financial Research
-* Cloud-Native Deployment
+* `k8s/deployment.yaml` (health probes, PVCs for data & Ollama models, secret injection)
+* `k8s/pvc.yaml`
+* `k8s/service.yaml`
+* `.github/workflows/deploy.yaml` (manual `workflow_dispatch` for optional AKS rollout)

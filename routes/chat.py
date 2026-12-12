@@ -88,7 +88,7 @@ def _prepare_rag_context(request: ChatRequest):
         year=request.year if (request.company and request.year) else None,
         top_k=16,
     )
-    reranked = rerank_documents(retrieval_query, candidates, top_n=8)
+    reranked = rerank_documents(retrieval_query, candidates, top_n=8, company=request.company)
     context, used_docs = optimize_context(retrieval_query, reranked, max_chars=MAX_CONTEXT_CHARS)
     sources = _format_sources(used_docs)
     return context, used_docs, sources

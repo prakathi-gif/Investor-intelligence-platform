@@ -222,6 +222,11 @@ class SQLiteVectorStore:
         q_norm = float(np.linalg.norm(q_vec))
         q_dim = int(q_vec.shape[0])
         q_tokens = _tokenize(query, drop_stopwords=True)
+        if company and company.strip():
+            company_tokens = _tokenize(company, drop_stopwords=True)
+            remaining_q = q_tokens - company_tokens
+            if remaining_q:
+                q_tokens = remaining_q
 
         # Group matching-dimension vectors for vectorized NumPy matrix scoring
         matching_indices: list[int] = []
